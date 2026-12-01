@@ -4,3 +4,14 @@ __pycache__/
 .pytest_cache/
 *.zip
 .DS_Store
+
+# USB write sample: keep the README and helper script, ignore trial output.
+usb-sample/pool/
+usb-sample/shifts/
+usb-sample/USB-STICK.json
+usb-sample/.write.lock
+usb-sample/ext4/
+usb-sample/*.img
+# Local test artifacts
+/usb-trial/
+

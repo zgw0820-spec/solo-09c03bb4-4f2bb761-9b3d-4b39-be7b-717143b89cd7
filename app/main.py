@@ -1,4 +1,5 @@
-"""FastAPI application: offline .deb planning page and bundle download."""
+"""FastAPI application: offline .deb planning page, ZIP download and USB
+shift-archive writing."""
 
 from __future__ import annotations
 
@@ -8,10 +9,11 @@ from dataclasses import asdict
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from . import usbwrite
 from .packaging import build_bundle_zip
 from .repo import Repository, load_repository
 from .solver import (
@@ -20,6 +22,16 @@ from .solver import (
     SolveResult,
     SolverError,
     build_plan,
+)
+from .usbwrite import (
+    BadManifestName,
+    ManifestNotFound,
+    ManifestNotReady,
+    ShiftNotFound,
+    ShiftPlanMismatch,
+    UsbWriteBusy,
+    build_shift_plan,
+    get_usb_store,
 )
 from .version import parse_version
 
@@ -66,6 +78,20 @@ class PlanRequest(BaseModel):
     host_a: HostInput
     host_b: HostInput
     usb_bytes: int = Field(ge=0)
+
+
+class UsbWriteRequest(PlanRequest):
+    """Same planning payload as /api/plan plus the shift (班次) id."""
+
+    shift_id: str = Field(min_length=1, max_length=64)
+
+    @field_validator("shift_id")
+    @classmethod
+    def _valid_shift_id(cls, v: str) -> str:
+        try:
+            return usbwrite.validate_shift_id(v)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class ExcludedView(BaseModel):
@@ -252,6 +278,133 @@ def download_endpoint(req: PlanRequest) -> Response:
         content=payload,
         media_type="application/zip",
         headers=headers,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# USB stick shift archive (写盘留档)
+# --------------------------------------------------------------------------- #
+def _solve_for_write(req: PlanRequest):
+    """Solve the page payload; raise the same HTTP errors as /api/plan."""
+    repo = get_repo()
+    try:
+        result = build_plan(
+            repo,
+            _host_request(req.host_a),
+            _host_request(req.host_b),
+            req.usb_bytes,
+        )
+    except SolverError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not result.ok or result.plan is None:
+        # No feasible 方案 -> nothing authoritative to write.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "当前表单没有可行方案，不能写盘；请先在页面上得到可行方案",
+                "plan": _serialize_result(result),
+            },
+        )
+    return repo, result.plan
+
+
+@app.get("/api/usb/status")
+def usb_status() -> dict:
+    """Stick root, disk/free space, cumulative .deb accounting and shifts."""
+    return get_usb_store().status_view()
+
+
+@app.get("/api/usb/shifts")
+def usb_list_shifts() -> dict:
+    return {"shifts": get_usb_store().list_views()}
+
+
+@app.get("/api/usb/shifts/{shift_id}")
+def usb_get_shift(shift_id: str) -> dict:
+    try:
+        return get_usb_store().get_view(shift_id)
+    except ShiftNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/usb/write")
+def usb_write(req: UsbWriteRequest) -> dict:
+    """Write the page's resolved plan for one shift to the mounted USB dir.
+
+    The write is resumable and idempotent for the same frozen plan; stick-side
+    failures (capacity / full disk / checksum) are persisted on the shift
+    record and returned with ``status="failed"`` so the UI can offer retry.
+    """
+    repo, plan = _solve_for_write(req)
+    request_dump = req.model_dump(exclude={"shift_id"})
+    shift_plan = build_shift_plan(req.shift_id, request_dump, plan, repo)
+    store = get_usb_store()
+    try:
+        return store.write_shift(shift_plan, repo)
+    except ShiftPlanMismatch as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except UsbWriteBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=f"写盘请求无效: {exc}") from exc
+
+
+@app.post("/api/usb/shifts/{shift_id}/retry")
+def usb_retry_shift(shift_id: str) -> dict:
+    """Resume a started shift using its frozen original plan."""
+    store = get_usb_store()
+    try:
+        return store.resume_shift(shift_id, get_repo())
+    except ShiftNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except UsbWriteBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/usb/shifts/{shift_id}/verify")
+def usb_verify_shift(shift_id: str) -> dict:
+    """Re-hash every package of a shift against the files on the stick."""
+    try:
+        return get_usb_store().verify_shift(shift_id)
+    except ShiftNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/usb/shifts/{shift_id}/manifests")
+def usb_manifest_index(shift_id: str) -> dict:
+    store = get_usb_store()
+    try:
+        view = store.get_view(shift_id)
+    except ShiftNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    base = f"/api/usb/shifts/{shift_id}/manifests"
+    return {
+        "shift_id": shift_id,
+        "ready": view["ready"],
+        "files": [
+            {"name": name, "url": f"{base}/{name}"}
+            for name in view["manifest_files"]
+        ],
+    }
+
+
+@app.get("/api/usb/shifts/{shift_id}/manifests/{filename}")
+def usb_manifest_file(shift_id: str, filename: str) -> PlainTextResponse:
+    store = get_usb_store()
+    try:
+        path = store.manifest_file(shift_id, filename)
+    except ShiftNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ManifestNotReady as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except BadManifestName as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ManifestNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return PlainTextResponse(
+        path.read_text(encoding="utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
     )
 
 

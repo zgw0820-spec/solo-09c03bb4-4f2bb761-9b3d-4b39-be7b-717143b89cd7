@@ -8,10 +8,17 @@ services:
     environment:
       DEB_REPO_ROOT: /data
       DEB_INDEX_NAME: Packages
+      # 写盘目标：容器内的 U 盘挂载点。下面把宿主机的 ./usb-sample
+      # （可直接作为试用目录，也可把真实 ext4 U 盘挂载到该目录）挂进去。
+      DEB_USB_ROOT: /usb
     volumes:
       # Replace the in-image repository with a host-side one so the stick
       # contents can be refreshed without rebuilding the image.
       - ./repo:/data:ro
+      # 班次写盘样例目录（读写）。试写后会在其中生成 pool/ 与 shifts/。
+      # 真实 U 盘：先在宿主机挂载 ext4 盘（如 sudo mount /dev/sdX1
+      # /workspace/usb-sample），或把这里改成你的挂载点，如 /media/usb:/usb。
+      - ./usb-sample:/usb
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c",

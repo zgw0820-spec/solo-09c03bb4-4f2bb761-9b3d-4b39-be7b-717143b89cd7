@@ -54,6 +54,11 @@
   .pill { font-size:12px; padding:2px 8px; border-radius:999px; }
   .pill.ok { background:#1f4d3a; color:var(--ok); }
   .pill.bad { background:#5a2323; color:#ffb3b3; }
+  .pill.warn { background:#4a3a12; color:var(--warn); }
+  .usb-link { margin:2px 4px 2px 0; }
+  #usb-card table { font-size:12.5px; }
+  #usb-target code { color:var(--accent); }
+  .progress-line { font-size:13px; color:var(--muted); margin-top:6px; }
 </style>
 </head>
 <body>
@@ -128,6 +133,41 @@
   </form>
 
   <div id="result"></div>
+
+  <div class="card" id="usb-card" style="margin-top:18px">
+    <h2>💾 写盘到 U 盘 · 班次装包档案</h2>
+    <div class="row" style="align-items:flex-end; flex-wrap:wrap; gap:12px">
+      <div style="flex:1; min-width:280px">
+        <label for="shift-id">班次编号（不同班次留在同一只 U 盘；已开始的班次只接受原方案，重启后可续传）</label>
+        <input id="shift-id" name="shift_id" maxlength="64" autocomplete="off"
+               placeholder="如 20261201-白班 / shift-day-01" />
+      </div>
+      <button type="button" id="btn-usb-write">把当前方案写入 U 盘</button>
+      <button type="button" class="secondary" id="btn-usb-refresh">刷新盘上班次</button>
+    </div>
+    <p class="muted" id="usb-target" style="margin:10px 0 0">正在读取 U 盘挂载状态…</p>
+    <div id="usb-write-result"></div>
+
+    <details style="margin-top:14px" open>
+      <summary>同一只 U 盘上已归档的班次（<span id="usb-shift-count">0</span>）</summary>
+      <div style="overflow-x:auto; margin-top:8px">
+      <table><thead><tr>
+        <th>班次编号</th><th>状态</th><th>两台主机</th>
+        <th class="num">包 / 核验</th><th class="num">本次新增 / 字节上限</th>
+        <th>更新时间</th><th>两份清单 / 操作</th>
+      </tr></thead>
+      <tbody id="usb-shifts-body">
+        <tr><td colspan="7" class="muted">尚未读取 U 盘状态</td></tr>
+      </tbody></table>
+      </div>
+      <p class="muted" style="margin-top:8px">
+        写盘目标由服务端环境变量 <code>DEB_USB_ROOT</code> 指定（Docker Compose 已把
+        <code>./usb-sample</code> 挂载到 <code>/usb</code>，可直接试写；真实 ext4 U 盘可挂载到该目录或改卷映射）。
+        盘上已有和正在写入的 .deb 都计入上方填写的字节上限；相同 SHA-256 的内容只存一份，
+        同名不同摘要的包自动并存；只有两台所需包全部核验通过，该班次的两份清单才会一起发布。
+      </p>
+    </details>
+  </div>
 
   <div class="card" style="margin-top:18px">
     <h2>索引中的可用包（至多 12 个 .deb）</h2>
@@ -323,11 +363,229 @@ $("#btn-demo").addEventListener("click", () => {
   f.b_wanted.value = "sys-utils\nwebapp";
   f.usb_bytes.value = 3000000;
   $("#usb-human").textContent = fmtBytes(3000000);
+  if (!$("#shift-id").value.trim()) $("#shift-id").value = "day-01";
+});
+
+/* ------------------------------------------------------------------ */
+/* USB 写盘（班次留档）                                                 */
+/* ------------------------------------------------------------------ */
+const usbState = { pollTimer: null };
+
+function escHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+function encPath(s) { return encodeURIComponent(s); }
+function fmtTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString("zh-CN", { hour12: false });
+}
+function shiftPill(status) {
+  if (status === "ready") return '<span class="pill ok">✅ 已就绪</span>';
+  if (status === "failed") return '<span class="pill bad">❌ 未完成</span>';
+  return '<span class="pill warn">⏳ 写盘中</span>';
+}
+function packageTable(v) {
+  const rows = (v.packages || []).map((p) => {
+    const pill = p.status === "verified"
+      ? '<span class="pill ok">已核验</span>'
+      : p.status === "failed"
+        ? '<span class="pill bad">失败</span>'
+        : '<span class="pill warn">待写</span>';
+    return `<tr><td><code>${escHtml(p.name)}</code></td>
+      <td>${escHtml(p.version)}</td>
+      <td class="num">${p.size}</td>
+      <td><code title="${escHtml(p.sha256)}">${escHtml((p.sha256 || "").slice(0, 12))}…</code></td>
+      <td>${p.store_path ? `<code>${escHtml(p.store_path)}</code>` : '<span class="muted">—</span>'}</td>
+      <td>${pill}${p.last_error ? `<div style="color:var(--err);font-size:11px">${escHtml(p.last_error)}</div>` : ""}</td></tr>`;
+  }).join("");
+  return `<div class="card" style="margin-top:10px;padding:12px">
+    <table><thead><tr><th>包</th><th>版本</th><th class="num">大小(B)</th>
+    <th>SHA-256</th><th>盘上路径</th><th>状态</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+function manifestLinks(v) {
+  return (v.hosts || []).map((h) => {
+    const base = `/api/usb/shifts/${encPath(v.shift_id)}/manifests`;
+    return `<a class="chip shared usb-link" href="${base}/${encPath(h.manifest)}" target="_blank" rel="noopener">📄 ${escHtml(h.name)} 清单</a>`
+      + `<a class="chip usb-link" href="${base}/${encPath(h.order_file)}" target="_blank" rel="noopener">安装顺序</a>`;
+  }).join("");
+}
+function renderWriteResult(v) {
+  const el = $("#usb-write-result");
+  const acc = v.accounting || {};
+  if (v.status === "ready") {
+    el.innerHTML = `
+      <div class="banner ok"><strong>✅ 班次 <code>${escHtml(v.shift_id)}</code> 已写盘，两台所需包全部通过 SHA-256 核验</strong><br>
+      两份主机清单已一起发布：${manifestLinks(v)}
+      <br><span class="muted">容量核对（计入盘上已有与正在写入的 .deb）：
+        已有 ${fmtBytes(acc.existing_deb_bytes || 0)}（${acc.existing_deb_count || 0} 个）·
+        写入中 ${fmtBytes(acc.inflight_part_bytes || 0)}（${acc.inflight_part_count || 0} 个临时文件）·
+        本次新增 ${fmtBytes(acc.needed_bytes || 0)} ·
+        计入后 <strong>${fmtBytes(acc.projected_bytes || 0)}</strong> / 网页上限 ${fmtBytes(v.budget || 0)}。</span>
+      </div>${packageTable(v)}`;
+  } else if (v.status === "failed") {
+    const err = v.error || {};
+    el.innerHTML = `
+      <div class="banner err"><strong>❌ 班次 <code>${escHtml(v.shift_id)}</code> 写盘未完成：${escHtml(err.message || err.code || "未知错误")}</strong><br>
+      <span class="muted">错误码 <code>${escHtml(err.code || "unknown")}</code>。盘上其他班次的清单不受影响；
+      处理后点“重试/续传”，只会补缺失或 SHA-256 核验失败的包，且仍使用原方案。</span></div>
+      ${packageTable(v)}
+      <div class="actions"><button type="button" data-retry="${escHtml(v.shift_id)}">重试 / 续传本班次</button></div>`;
+  } else {
+    const done = (v.packages || []).filter((p) => p.status === "verified").length;
+    el.innerHTML = `<div class="banner warn">⏳ 班次 <code>${escHtml(v.shift_id)}</code> 正在写盘与核验…
+      已核验 ${done}/${(v.packages || []).length} 个包。</div>${packageTable(v)}`;
+  }
+}
+function renderShifts(shifts) {
+  $("#usb-shift-count").textContent = shifts.length;
+  const body = $("#usb-shifts-body");
+  if (!shifts.length) {
+    body.innerHTML = `<tr><td colspan="7" class="muted">盘上还没有班次档案：填班次编号，用当前页面方案点“写入 U 盘”。</td></tr>`;
+    return;
+  }
+  body.innerHTML = shifts.map((v) => {
+    const verified = (v.packages || []).filter((p) => p.status === "verified").length;
+    const acc = v.accounting || {};
+    const hosts = (v.hosts || []).map((h) => escHtml(h.name)).join("<br>") || "—";
+    let ops;
+    if (v.ready) {
+      ops = manifestLinks(v);
+    } else {
+      ops = `<button type="button" class="secondary" style="padding:4px 10px;font-size:12px" data-retry="${escHtml(v.shift_id)}">重试/续传</button>`;
+    }
+    const err = v.error
+      ? `<div style="color:var(--err);font-size:11px">${escHtml(v.error.code)}</div>` : "";
+    return `<tr>
+      <td><code>${escHtml(v.shift_id)}</code>${err}</td>
+      <td>${shiftPill(v.status)}</td>
+      <td>${hosts}</td>
+      <td class="num">${(v.packages || []).length} 个<br><span class="muted" style="font-size:11px">${verified}/${(v.packages || []).length} 已核验</span></td>
+      <td class="num">新增 ${fmtBytes(acc.needed_bytes || 0)}<br><span class="muted" style="font-size:11px">上限 ${fmtBytes(v.budget || 0)}</span></td>
+      <td>${fmtTime(v.updated_at)}</td>
+      <td>${ops}</td>
+    </tr>`;
+  }).join("");
+}
+async function loadUsbStatus() {
+  const r = await fetch("/api/usb/status");
+  if (!r.ok) {
+    $("#usb-target").innerHTML = `<span class="pill bad">U 盘状态读取失败（HTTP ${r.status}）</span>`;
+    return;
+  }
+  const d = await r.json();
+  const disk = d.disk ? ` · 文件系统剩余 <strong>${fmtBytes(d.disk.free_bytes)}</strong>` : "";
+  const inv = d.inventory || {};
+  $("#usb-target").innerHTML =
+    `写盘目录 <code>${escHtml(d.root)}</code> · 可写：${d.writable ? "是" : "<b style='color:var(--err)'>否</b>"}${disk}`
+    + ` · 盘上 .deb <strong>${inv.deb_count || 0}</strong> 个 / ${fmtBytes(inv.deb_bytes || 0)}`
+    + ((inv.part_count || 0)
+      ? ` · 写入中临时文件 ${inv.part_count} 个 / ${fmtBytes(inv.part_bytes || 0)}` : "");
+  renderShifts(d.shifts || []);
+}
+function stopShiftPoll() {
+  if (usbState.pollTimer) { clearInterval(usbState.pollTimer); usbState.pollTimer = null; }
+}
+function startShiftPoll(sid) {
+  stopShiftPoll();
+  let ticks = 0;
+  usbState.pollTimer = setInterval(async () => {
+    ticks += 1;
+    try {
+      const r = await fetch(`/api/usb/shifts/${encPath(sid)}`);
+      if (r.ok) renderWriteResult(await r.json());
+    } catch (_) { /* 轮询失败不影响写盘本身 */ }
+    if (ticks > 240) stopShiftPoll();
+  }, 700);
+}
+
+$("#btn-usb-write").addEventListener("click", async () => {
+  const sid = $("#shift-id").value.trim();
+  if (!sid) { alert("请先填写班次编号（如 20261201-白班）"); return; }
+  if (!/^[\p{L}\p{N}_][\p{L}\p{N}._-]*$/u.test(sid)) {
+    alert("班次编号只能包含字母（含中文）、数字、点、下划线、连字符，且以字母/数字/下划线开头，最长 64 字符");
+    return;
+  }
+  let body;
+  try { body = await buildRequest(); }
+  catch (e) { alert("表单输入错误：" + e.message); return; }
+
+  const btn = $("#btn-usb-write");
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "写盘中…";
+  $("#usb-write-result").innerHTML =
+    `<div class="banner warn">正在按当前页面方案写班次 <code>${escHtml(sid)}</code>；`
+    + "服务端会重新求解并逐包 SHA-256 核验，下方班次表会刷新进度。</div>";
+  startShiftPoll(sid);
+  try {
+    const r = await fetch("/api/usb/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ shift_id: sid }, body)),
+    });
+    stopShiftPoll();
+    const data = await r.json().catch(() => null);
+    if (!r.ok) {
+      const detail = data && data.detail;
+      let msg = typeof detail === "string" ? detail : (detail && detail.message) || r.statusText;
+      $("#usb-write-result").innerHTML =
+        `<div class="banner err">写盘被拒绝（HTTP ${r.status}）：${escHtml(msg)}</div>`;
+    } else {
+      renderWriteResult(data);
+    }
+  } catch (e) {
+    stopShiftPoll();
+    $("#usb-write-result").innerHTML =
+      `<div class="banner err">写盘请求失败：${escHtml(e.message)}（若服务重启，可在下方班次表点“重试/续传”）</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+    loadUsbStatus().catch(() => {});
+  }
+});
+
+$("#btn-usb-refresh").addEventListener("click", () => {
+  loadUsbStatus().catch((e) => alert("刷新失败：" + e.message));
+});
+
+// Retry buttons live both in the result panel and the shifts table.
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-retry]");
+  if (!btn) return;
+  const sid = btn.getAttribute("data-retry");
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "重试中…";
+  try {
+    const r = await fetch(`/api/usb/shifts/${encPath(sid)}/retry`, { method: "POST" });
+    const v = await r.json().catch(() => null);
+    if (!r.ok) {
+      const detail = v && v.detail;
+      alert("重试失败：" + (typeof detail === "string" ? detail : (detail && detail.message) || r.status));
+    } else {
+      $("#shift-id").value = sid;
+      renderWriteResult(v);
+    }
+  } catch (e) {
+    alert("重试请求失败：" + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+    loadUsbStatus().catch(() => {});
+  }
 });
 
 loadRepo().catch(e => {
   $("#repo-meta").innerHTML =
     `<span class="pill bad">索引加载失败：${e.message}</span>`;
+});
+loadUsbStatus().catch(e => {
+  $("#usb-target").innerHTML =
+    `<span class="pill bad">U 盘状态加载失败：${escHtml(e.message)}</span>`;
 });
 </script>
 </body>

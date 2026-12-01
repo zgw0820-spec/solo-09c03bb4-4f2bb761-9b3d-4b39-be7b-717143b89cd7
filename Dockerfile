@@ -3,7 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DEB_REPO_ROOT=/data \
-    DEB_INDEX_NAME=Packages
+    DEB_INDEX_NAME=Packages \
+    DEB_USB_ROOT=/usb
 
 WORKDIR /app
 
