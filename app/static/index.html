@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>离线 .deb 装包规划</title>
+<style>
+  :root { --bg:#0f1420; --card:#182032; --line:#2a3550; --txt:#e6ebf5;
+          --muted:#93a0b8; --ok:#37c978; --warn:#f0b429; --err:#ef5b5b;
+          --accent:#4f8cff; --chip:#223052; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.55 system-ui,"Segoe UI",Roboto,"PingFang SC",
+         "Microsoft YaHei",sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:20px 28px; border-bottom:1px solid var(--line);
+           display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; }
+  header .meta { color:var(--muted); font-size:13px; }
+  main { padding:24px 28px; max-width:1280px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:980px){ .grid{grid-template-columns:1fr;} }
+  .card { background:var(--card); border:1px solid var(--line);
+          border-radius:10px; padding:18px; }
+  .card h2 { margin:0 0 12px; font-size:16px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input, textarea, select { width:100%; background:#0d1322; color:var(--txt);
+          border:1px solid var(--line); border-radius:6px; padding:8px 10px;
+          font:inherit; }
+  textarea { min-height:110px; resize:vertical; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row input[type=number]{ flex:1; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:7px;
+           padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; }
+  button.secondary { background:var(--chip); color:var(--txt); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .actions { margin:20px 0; display:flex; gap:12px; flex-wrap:wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line);
+           vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .chip { display:inline-block; background:var(--chip); border-radius:999px;
+          padding:1px 9px; font-size:12px; margin:1px 3px 1px 0; }
+  .chip.shared { background:#1f4d3a; color:var(--ok); }
+  .banner { border-radius:8px; padding:12px 14px; margin:12px 0; }
+  .banner.ok { background:#143524; border:1px solid #236243; }
+  .banner.err { background:#3a1717; border:1px solid #6e2b2b; }
+  .banner.warn { background:#3a2f14; border:1px solid #6e5a2b; }
+  .muted { color:var(--muted); }
+  code { background:#0d1322; border:1px solid var(--line); padding:1px 5px;
+         border-radius:4px; font-size:12px; }
+  .excluded td { color:#f3b2b2; }
+  details { margin-top:8px; }
+  summary { cursor:pointer; color:var(--muted); }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .pill { font-size:12px; padding:2px 8px; border-radius:999px; }
+  .pill.ok { background:#1f4d3a; color:var(--ok); }
+  .pill.bad { background:#5a2323; color:#ffb3b3; }
+</style>
+</head>
+<body>
+<header>
+  <h1>离线 .deb 装包规划</h1>
+  <span class="meta" id="repo-meta">加载索引中…</span>
+</header>
+<main>
+  <div class="card" id="excluded-card" style="display:none">
+    <h2>⚠ 已排除的索引条目（文件缺失或 SHA-256 不符）</h2>
+    <table><thead><tr><th>包</th><th>版本</th><th>文件</th><th>原因</th></tr></thead>
+    <tbody id="excluded-body"></tbody></table>
+  </div>
+
+  <form id="plan-form">
+    <div class="grid">
+      <div class="card">
+        <h2>主机 A</h2>
+        <label>主机名</label>
+        <input name="a_name" value="host-a" />
+        <div class="row">
+          <div style="flex:1">
+            <label>架构</label>
+            <input name="a_arch" value="amd64" />
+          </div>
+          <div style="flex:1">
+            <label>外部架构（逗号分隔）</label>
+            <input name="a_foreign" value="" placeholder="如 arm64" />
+          </div>
+        </div>
+        <label>已装包（每行 <code>name=version</code>，可加 <code>: provides=ver</code>）</label>
+        <textarea name="a_installed" spellcheck="false"></textarea>
+        <label>要补装的包（每行一个包名）</label>
+        <textarea name="a_wanted" spellcheck="false"></textarea>
+      </div>
+
+      <div class="card">
+        <h2>主机 B</h2>
+        <label>主机名</label>
+        <input name="b_name" value="host-b" />
+        <div class="row">
+          <div style="flex:1">
+            <label>架构</label>
+            <input name="b_arch" value="amd64" />
+          </div>
+          <div style="flex:1">
+            <label>外部架构（逗号分隔）</label>
+            <input name="b_foreign" value="" placeholder="如 arm64" />
+          </div>
+        </div>
+        <label>已装包（每行 <code>name=version</code>）</label>
+        <textarea name="b_installed" spellcheck="false"></textarea>
+        <label>要补装的包（每行一个包名）</label>
+        <textarea name="b_wanted" spellcheck="false"></textarea>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+      <h2>U 盘容量</h2>
+      <div class="row">
+        <label style="margin:0">可留给 .deb 的字节数</label>
+        <input type="number" name="usb_bytes" min="0" step="1" value="3000000" />
+        <span class="muted" id="usb-human"></span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="submit">试跑配包</button>
+      <button type="button" class="secondary" id="btn-demo">填入示例数据</button>
+      <button type="button" class="secondary" id="btn-download" disabled>下载 ZIP</button>
+    </div>
+  </form>
+
+  <div id="result"></div>
+
+  <div class="card" style="margin-top:18px">
+    <h2>索引中的可用包（至多 12 个 .deb）</h2>
+    <table><thead><tr>
+      <th>包</th><th>版本</th><th>架构</th><th class="num">大小(B)</th>
+      <th>Depends / Pre-Depends</th><th>Provides</th>
+    </tr></thead><tbody id="repo-body"></tbody></table>
+  </div>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+let lastPayload = null;
+
+function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  const u = ["KiB","MiB","GiB"]; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(1) + " " + u[i];
+}
+
+function parseInstalled(text) {
+  const out = [];
+  for (let line of text.split("\n")) {
+    line = line.trim();
+    if (!line) continue;
+    const [main, ...rest] = line.split(/\s*:\s*/);
+    const eq = main.indexOf("=");
+    if (eq < 0) throw new Error("已装包行缺少 '='：" + line);
+    const item = { name: main.slice(0, eq).trim(),
+                   version: main.slice(eq + 1).trim() };
+    const provides = {};
+    for (const r of rest) {
+      const pe = r.indexOf("=");
+      if (pe < 0) provides[r.trim()] = null;
+      else provides[r.slice(0, pe).trim()] = r.slice(pe + 1).trim();
+    }
+    item.provides = provides;
+    out.push(item);
+  }
+  return out;
+}
+function parseWanted(text) {
+  return text.split("\n").map(s => s.trim()).filter(Boolean);
+}
+
+async function buildRequest() {
+  const f = $("#plan-form").elements;
+  return {
+    usb_bytes: Number(f.usb_bytes.value),
+    host_a: {
+      name: f.a_name.value.trim(), architecture: f.a_arch.value.trim(),
+      foreign_architectures: f.a_foreign.value.split(",").map(s=>s.trim()).filter(Boolean),
+      installed: parseInstalled(f.a_installed.value),
+      wanted: parseWanted(f.a_wanted.value),
+    },
+    host_b: {
+      name: f.b_name.value.trim(), architecture: f.b_arch.value.trim(),
+      foreign_architectures: f.b_foreign.value.split(",").map(s=>s.trim()).filter(Boolean),
+      installed: parseInstalled(f.b_installed.value),
+      wanted: parseWanted(f.b_wanted.value),
+    },
+  };
+}
+
+function pkgRow(p) {
+  const deps = [...(p.pre_depends||[]).map(d=>"Pre: "+d), ...(p.depends||[])];
+  return `<tr><td><code>${p.name}</code></td><td>${p.version}</td>
+    <td>${p.architecture}</td><td class="num">${p.size}</td>
+    <td>${deps.join("<br>") || '<span class="muted">—</span>'}</td>
+    <td>${Object.keys(p.provides||{}).map(k=>`<span class="chip">${k}</span>`).join("") || '<span class="muted">—</span>'}</td></tr>`;
+}
+
+async function loadRepo() {
+  const r = await fetch("/api/repository");
+  const data = await r.json();
+  $("#repo-body").innerHTML = data.packages.map(pkgRow).join("");
+  $("#repo-meta").textContent =
+    `索引 ${data.packages.length} 个有效包 · 排除 ${data.excluded.length} 个`;
+  if (data.excluded.length) {
+    $("#excluded-card").style.display = "";
+    $("#excluded-body").innerHTML = data.excluded.map(e =>
+      `<tr class="excluded"><td><code>${e.name}</code></td><td>${e.version}</td>
+       <td>${e.filename}</td><td>${e.reason}</td></tr>`).join("");
+  }
+}
+
+function hostBlock(h, sharedNames) {
+  const rows = h.install_order.map(p => {
+    const shared = sharedNames.has(p.name);
+    return `<tr><td><code>${p.name}</code>${shared ? ' <span class="chip shared">共用</span>' : ""}</td>
+      <td>${p.version}</td><td>${p.architecture}</td>
+      <td class="num">${p.size}</td><td>${(p.depends||[]).join("<br>") || "—"}</td></tr>`;
+  }).join("");
+  return `<div class="card" style="margin-top:14px">
+    <h2>${h.host} <span class="muted">· ${h.package_count} 个包 ·
+    本机合计 ${fmtBytes(h.host_bytes)}（${h.host_bytes} B）</span></h2>
+    <table><thead><tr><th>安装顺序 / 包</th><th>版本</th><th>架构</th>
+      <th class="num">大小</th><th>依赖</th></tr></thead><tbody>${rows}</tbody></table>
+  </div>`;
+}
+
+function renderResult(data) {
+  lastPayload = data;
+  const el = $("#result");
+  if (data.ok) {
+    const p = data.plan;
+    const shared = new Set(p.shared_packages.map(s => s.split(" ")[0]));
+    $("#btn-download").disabled = false;
+    el.innerHTML = `
+      <div class="banner ok"><strong>✅ 找到可行方案</strong><br>
+      U 盘预算 ${fmtBytes(p.budget)}（${p.budget} B）·
+      去重后实际占用 <strong>${fmtBytes(p.union_bytes)}</strong>
+      （${p.union_bytes} B）· 共 ${p.union_packages.length} 个 .deb ·
+      两台共用 ${p.shared_packages.length} 个（只占一份空间）。</div>
+      <div class="card"><h2>U 盘内去重后的完整包池</h2>
+        <table><thead><tr><th>包</th><th>版本</th><th>架构</th>
+        <th class="num">大小</th><th>依赖</th></tr></thead>
+        <tbody>${p.union_packages.map(pkgRow).join("")}</tbody></table>
+        <details><summary>共用包清单</summary>
+        <p>${p.shared_packages.map(s=>`<span class="chip shared">${s}</span>`).join("") || "无"}</p></details>
+      </div>
+      ${p.hosts.map(h => hostBlock(h, shared)).join("")}`;
+  } else {
+    $("#btn-download").disabled = true;
+    let html = "";
+    if (data.dependency_failures && data.dependency_failures.length) {
+      html += `<div class="banner err"><strong>❌ 依赖无解</strong>（网页不提供下载）<br>` +
+        data.dependency_failures.map(f =>
+          `主机 <code>${f.host}</code> 在处理 <code>${f.package}</code> 的依赖
+           <code>${f.relation}</code> 时失败：${f.reason}`).join("<br>") +
+        `</div>`;
+    }
+    if (data.space_failure) {
+      const s = data.space_failure;
+      html += `<div class="banner warn"><strong>📦 空间无解</strong>（网页不提供下载）<br>
+        预算 ${fmtBytes(s.budget)}（${s.budget} B），但满足全部依赖的最小去重组合需要
+        <strong>${fmtBytes(s.smallest_union_bytes)}</strong>
+        （${s.smallest_union_bytes} B）。<br>
+        各主机最小需求：${Object.entries(s.per_host_min_bytes)
+          .map(([k,v]) => `${k} ${fmtBytes(v)}`).join(" · ")}</div>`;
+    }
+    el.innerHTML = html;
+  }
+}
+
+$("#plan-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  let body;
+  try { body = await buildRequest(); }
+  catch (e) { $("#result").innerHTML =
+    `<div class="banner err">输入错误：${e.message}</div>`; return; }
+  const r = await fetch("/api/plan", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({detail: r.statusText}));
+    $("#btn-download").disabled = true;
+    $("#result").innerHTML =
+      `<div class="banner err">请求被拒绝：${e.detail ?? r.status}</div>`;
+    return;
+  }
+  renderResult(await r.json());
+});
+
+$("#btn-download").addEventListener("click", async () => {
+  let body;
+  try { body = await buildRequest(); } catch (e) { alert(e.message); return; }
+  const r = await fetch("/api/download", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) { alert("当前没有可行方案，无法下载"); return; }
+  const blob = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "offline-deb-bundle.zip";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+$("input[name=usb_bytes]").addEventListener("input", (e) => {
+  $("#usb-human").textContent = fmtBytes(Number(e.target.value) || 0);
+});
+$("#usb-human").textContent = fmtBytes(Number($("input[name=usb_bytes]").value) || 0);
+
+$("#btn-demo").addEventListener("click", () => {
+  const f = $("#plan-form").elements;
+  f.a_installed.value = "libc6=2.36-9+deb12u3\ncoreutils=9.1-1";
+  f.a_wanted.value = "webapp";
+  f.b_installed.value = "libc6=2.36-9+deb12u3";
+  f.b_wanted.value = "sys-utils\nwebapp";
+  f.usb_bytes.value = 3000000;
+  $("#usb-human").textContent = fmtBytes(3000000);
+});
+
+loadRepo().catch(e => {
+  $("#repo-meta").innerHTML =
+    `<span class="pill bad">索引加载失败：${e.message}</span>`;
+});
+</script>
+</body>
+</html>

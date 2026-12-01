@@ -1,0 +1,157 @@
+Package: libssl3
+Version: 3.0.11-1~deb12u2
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/libssl3_3.0.11-1~deb12u2_amd64.deb
+Size: 1200000
+SHA256: 3da2182adf5ff4f779d008c8c656e4c072efbc9be0899d5ce9513d331079d0c1
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.36)
+
+Package: libtls2
+Version: 2.8.9-2
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/libtls2_2.8.9-2_amd64.deb
+Size: 140000
+SHA256: 9b32491489c4aecad6fdacae160e446705161544b3b6d7568fa12bda33b14300
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34)
+
+Package: libicu72
+Version: 72.1-3
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/libicu72_72.1-3_amd64.deb
+Size: 1800000
+SHA256: 433acba16e05c68628b7bce0403981894335596ff72388b80a3961f5a4ac603f
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34)
+
+Package: libjson-c5
+Version: 0.16-2
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/libjson-c5_0.16-2_amd64.deb
+Size: 90000
+SHA256: 5e492849d8067e4c036eeee95e5db7dabd6d466dd3b9c603a464431cd0995b31
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34)
+
+Package: libcurl4
+Version: 7.88.1-10+deb12u5
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/libcurl4_7.88.1-10+deb12u5_amd64.deb
+Size: 320000
+SHA256: 93eadff86475c1627bfdc21d21be621cbf5f2ba3ae9e3df6f2385f47f80e240f
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.0) | libtls2 (>= 2.8.0)
+
+Package: libxml2
+Version: 2.9.14+dfsg-1.3~deb12u1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/libxml2_2.9.14+dfsg-1.3~deb12u1_amd64.deb
+Size: 260000
+SHA256: 95fdc6d4a547f4d914260a98722cb73624a1a612c3036bc438099238f4766389
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.35), libicu72 (>= 70) | libjson-c5 (>= 0.15)
+
+Package: webapp
+Version: 1.4.2-1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/webapp_1.4.2-1_amd64.deb
+Size: 80000
+SHA256: 7a2354f2d284f6a979b8e4e32a14fbb9ca3a1935c5c008ead2a849fa1902c108
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.36), libcurl4 (>= 7.80), libxml2 (>= 2.9)
+Pre-Depends: libc6 (>= 2.34)
+
+Package: sys-utils
+Version: 3.2.0-1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/sys-utils_3.2.0-1_amd64.deb
+Size: 120000
+SHA256: 04d983c4da3dabc15b3663b506b803786fb05a3a7852b8dbe9233fd0ea582cb2
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34), broken-pkg | libtls2 (>= 2.8.0)
+
+Package: db-tools
+Version: 2.0.0-1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/db-tools_2.0.0-1_amd64.deb
+Size: 200000
+SHA256: 44610655990785d585b441730c5871e6221241a783dcd8c3c0316d3b8dff790a
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34), libicu72 (>= 72.1)
+
+Package: monitoring
+Version: 0.9.1-1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/monitoring_0.9.1-1_amd64.deb
+Size: 70000
+SHA256: e10f7bd9095df77960e3500ee821452e6f3805e3441b19f454cd9ba28186cc57
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34), sys-utils (>= 3.0)
+Provides: metric-agent (= 0.9.1)
+
+Package: agent-compat
+Version: 1.0.0-1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/agent-compat_1.0.0-1_amd64.deb
+Size: 45000
+SHA256: f4da614de3c0fb7a68e749480f4d0d2cc61f40245f4d00df6c348a5d9edaa65b
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34), metric-agent (>= 0.9)
+
+Package: broken-pkg
+Version: 0.1.0-1
+Architecture: amd64
+Priority: optional
+Section: misc
+Maintainer: Offline Demo <demo@example.invalid>
+Filename: pool/main/broken-pkg_0.1.0-1_amd64.deb
+Size: 60000
+SHA256: 218f230d8141bc033dd47897b522ea41ab4396003bdefdb93fca277f9f935652
+Description: demo payload for the offline .deb planner
+ Long description line.
+Depends: libc6 (>= 2.34), libneverexisted (>= 1.0)

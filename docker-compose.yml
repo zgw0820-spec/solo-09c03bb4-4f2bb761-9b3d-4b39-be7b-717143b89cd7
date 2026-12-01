@@ -1,0 +1,21 @@
+services:
+  offline-deb-web:
+    build: .
+    image: offline-deb-web:1.0.0
+    container_name: offline-deb-web
+    ports:
+      - "8000:8000"
+    environment:
+      DEB_REPO_ROOT: /data
+      DEB_INDEX_NAME: Packages
+    volumes:
+      # Replace the in-image repository with a host-side one so the stick
+      # contents can be refreshed without rebuilding the image.
+      - ./repo:/data:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
